@@ -31,7 +31,7 @@ Snakemake (>= 9) pipelines that map scNMT sequencing data and summarize it as an
 - `metadata`: one or more `.xls`/`.xlsx`/`.csv`/`.tsv` files (space-separated string or list).
 - `format: pattern` (default): `sample_col`, `fqid_col`, `read1_pattern`, `read2_pattern`. Patterns contain `{fqid}`/`{sample}`; several patterns are allowed, the first existing file wins. Rows with an empty fqid are skipped.
 - `format: direct`: `sample_col`, `read1_col`, `read2_col` hold absolute FASTQ paths. fqids are synthesized as `fq1`, `fq2`, ... per sample.
-- `include`/`exclude`: regexes, full-match on sample names, applied before name validation.
+- `include`/`exclude`: regexes, full-match on sample names. Applied in `read_metadata` right after loading each file, so unselected samples are never looked up or validated (their FASTQs need not exist).
 - The same sample in several rows/files = one sample with several read pairs.
 - Names end up in file paths and wildcards: samples must match `SAMPLE_REGEX` (`\w+`), fqids `FQID_REGEX` (`[\w.-]+`). The Snakefile's `wildcard_constraints` import these regexes, so change them in `resolve_reads.py` only.
 

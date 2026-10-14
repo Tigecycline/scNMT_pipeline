@@ -1,5 +1,6 @@
 import os
 import re
+from collections.abc import Callable
 
 import pandas as pd
 import yaml
@@ -20,6 +21,8 @@ FQID_REGEX = re.compile(r'[\w.-]+')
 NESTED_DEFAULT_SECTIONS = ('samples',)
 
 
+
+
 def merge_default_config(config: dict, default_path: str) -> dict:
     with open(default_path) as f:
         default_config = yaml.safe_load(f) or {}
@@ -32,8 +35,6 @@ def merge_default_config(config: dict, default_path: str) -> dict:
             raise ValueError(f'Config section "{section}" must be a mapping.')
         merged[section] = default_section | user_section
     return merged
-
-
 
 
 def assert_config_integrity(config: dict) -> None:
@@ -75,7 +76,22 @@ def check_absolute_paths(paths: list[str], name: str) -> None:
             raise ValueError(f'Path "{path}" in "{name}" must be absolute.')
 
 
-def read_metadata(path: str, sample_col: str) -> pd.DataFrame:
+def build_sample_filter(include_patterns: list[str], exclude_patterns: list[str]) -> Callable[[str], bool]:
+    try:
+        include_regexes = [re.compile(ptrn) for ptrn in include_patterns]
+        exclude_regexes = [re.compile(ptrn) for ptrn in exclude_patterns]
+    except re.error as e:
+        raise ValueError(f'Invalid regular expression in samples/include or samples/exclude: {e}') from e
+
+    def is_selected(sample: str) -> bool:
+        if include_regexes and not any(ptrn.fullmatch(sample) for ptrn in include_regexes):
+            return False
+        return not any(ptrn.fullmatch(sample) for ptrn in exclude_regexes)
+
+    return is_selected
+
+
+def read_metadata(path: str, sample_col: str, is_selected: Callable[[str], bool]) -> pd.DataFrame:
     if not os.path.exists(path):
         raise ValueError(f'Metadata file {path} does not exist.')
 
@@ -95,6 +111,8 @@ def read_metadata(path: str, sample_col: str) -> pd.DataFrame:
 
     df_meta = df_meta.dropna(subset=[sample_col])
     df_meta[sample_col] = df_meta[sample_col].str.strip()
+    # drop unselected samples before their reads are looked up
+    df_meta = df_meta[df_meta[sample_col].map(is_selected)]
     return df_meta.set_index(sample_col)
 
 
@@ -122,10 +140,11 @@ def map_reads_from_pattern(
     fqid_col: str,
     read1_patterns: list[str],
     read2_patterns: list[str],
+    is_selected: Callable[[str], bool],
 ) -> dict[str, dict[str, tuple[str, str]]]:
     sample_to_reads = {}
     for path in metapaths:
-        df_meta = read_metadata(path, sample_col)
+        df_meta = read_metadata(path, sample_col, is_selected)
         if fqid_col not in df_meta.columns:
             raise ValueError(f'Missing column "{fqid_col}" in metadata file {path}.')
         for sample, row in df_meta.iterrows():
@@ -149,10 +168,11 @@ def map_reads_from_direct_paths(
     sample_col: str,
     read1_col: str,
     read2_col: str,
+    is_selected: Callable[[str], bool],
 ) -> dict[str, dict[str, tuple[str, str]]]:
     sample_to_reads = {}
     for path in metapaths:
-        df_meta = read_metadata(path, sample_col)
+        df_meta = read_metadata(path, sample_col, is_selected)
         for col in (read1_col, read2_col):
             if col not in df_meta.columns:
                 raise ValueError(f'Missing column "{col}" in metadata file {path}.')
@@ -174,15 +194,6 @@ def map_reads_from_direct_paths(
             add_reads(sample_to_reads, sample, fqid, (r1path, r2path))
 
     return sample_to_reads
-
-
-def filter_samples(sample_to_reads: dict, patterns: list[str], keep_matches: bool) -> dict:
-    compiled = [re.compile(ptrn) for ptrn in patterns]
-    return {
-        sample: reads
-        for sample, reads in sample_to_reads.items()
-        if any(ptrn.fullmatch(sample) for ptrn in compiled) == keep_matches
-    }
 
 
 def check_names(sample_to_reads: dict) -> None:
@@ -218,6 +229,11 @@ def resolve_reads(config: dict) -> dict[str, dict[str, tuple[str, str]]]:
     metadata_paths = as_list(samples_config['metadata'], 'samples/metadata')
     check_absolute_paths(metadata_paths, 'samples/metadata')
 
+    is_selected = build_sample_filter(
+        as_list(samples_config.get('include') or [], 'samples/include'),
+        as_list(samples_config.get('exclude') or [], 'samples/exclude'),
+    )
+
     if samples_config['format'] == 'pattern':
         read1_patterns = as_list(samples_config['read1_pattern'], 'samples/read1_pattern')
         read2_patterns = as_list(samples_config['read2_pattern'], 'samples/read2_pattern')
@@ -229,6 +245,7 @@ def resolve_reads(config: dict) -> dict[str, dict[str, tuple[str, str]]]:
             samples_config['fqid_col'],
             read1_patterns,
             read2_patterns,
+            is_selected,
         )
     elif samples_config['format'] == 'direct':
         sample_to_reads = map_reads_from_direct_paths(
@@ -236,17 +253,10 @@ def resolve_reads(config: dict) -> dict[str, dict[str, tuple[str, str]]]:
             samples_config['sample_col'],
             samples_config['read1_col'],
             samples_config['read2_col'],
+            is_selected,
         )
     else:
         raise ValueError(f'Unknown input format "{samples_config["format"]}".')
-
-    if samples_config.get('include'):
-        include_patterns = as_list(samples_config['include'], 'samples/include')
-        sample_to_reads = filter_samples(sample_to_reads, include_patterns, keep_matches=True)
-
-    if samples_config.get('exclude'):
-        exclude_patterns = as_list(samples_config['exclude'], 'samples/exclude')
-        sample_to_reads = filter_samples(sample_to_reads, exclude_patterns, keep_matches=False)
 
     if not sample_to_reads:
         raise ValueError('No samples left after resolving reads.')

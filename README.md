@@ -88,7 +88,7 @@ There are two ways to find the FASTQ files, chosen by `format`:
 - `sample_col`: column with sample names, default "Sample Name".
 - `read1_col`, `read2_col`: columns with the paths of the read 1 and read 2 files.
 
-Optionally, `include` and `exclude` take one or more regular expressions (space-separated or as a YAML list) to select samples by name. A sample is kept only if its full name matches at least one `include` pattern (if given) and no `exclude` pattern.
+Optionally, `include` and `exclude` take one or more regular expressions (space-separated or as a YAML list) to select samples by name. A sample is kept only if its full name matches at least one `include` pattern (if given) and no `exclude` pattern. Samples that are not kept are ignored entirely, so their FASTQ files do not need to exist.
 
 Defaults for `samples` are in `defaultconfig.yaml`. Unlike other sections, only the entries you set in `snakeconfig.yaml` override the defaults, so for ILSe metadata you do not need to set `format`, `sample_col` and `fqid_col`. For example, ILSe data with FASTQ files on the NGS drive:
 
