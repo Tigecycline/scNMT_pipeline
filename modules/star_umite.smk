@@ -1,63 +1,14 @@
 rule fix_gtf_exon_ids:
+    # umicount requires an exon_id attribute on every exon, which some GTF files lack
     input:
         ancient(config['reference']['genes'])
     output:
-        join(dirname(config['reference']['genes']), 'genes_with_exon_id.gtf')
-    run:
-        import os
-
-        os.makedirs(os.path.dirname(output.gtf), exist_ok=True)
-
-        processed_lines = []
-
-        with open(input.gtf) as f:
-            lines = f.readlines()
-
-        for line in lines:
-
-            if line.startswith("#"):
-                processed_lines.append(line)
-                continue
-
-            fields = line.strip().split("\t")
-
-            if len(fields) < 9:
-                processed_lines.append(line)
-                continue
-
-            if fields[2] != "exon":
-                processed_lines.append(line)
-                continue
-
-            attrs = fields[8]
-            attr_dict = {}
-
-            for item in attrs.split(";"):
-                item = item.strip()
-                if not item:
-                    continue
-
-                parts = item.split(" ", 1)
-                if len(parts) == 2:
-                    key = parts[0]
-                    value = parts[1].strip('"')
-                    attr_dict[key] = value
-
-            if "exon_id" not in attr_dict:
-                if "transcript_id" in attr_dict and "exon_number" in attr_dict:
-                    attr_dict["exon_id"] = (
-                        attr_dict["transcript_id"] + "_" + attr_dict["exon_number"]
-                    )
-
-            new_attrs = "; ".join(
-                f'{k} "{v}"' for k, v in attr_dict.items()
-            ) + ";"
-
-            fields[8] = new_attrs
-            processed_lines.append("\t".join(fields) + "\n")
-
-        with open(output.gtf, "w") as f:
-            f.writelines(processed_lines)
+        join(
+            dirname(config['reference']['genes']),
+            basename(config['reference']['genes']).removesuffix('.gz').rsplit('.', 1)[0] + '.with_exon_id.gtf'
+        )
+    shell:
+        'python3 scripts/add_gtf_exon_ids.py {input} -o {output}'
 
 
 rule prepare_star_indices:
@@ -85,19 +36,6 @@ rule prepare_star_indices:
         '''
 
 
-# rule link_fastq_files:
-#     # so that umiextract produces the desired filename
-#     input:
-#         ancient(lambda wildcards: multiext(join(ilse_to_fastqdir[wildcards.seqid], '{fqid}/fastq/{fqid}'), '_R1.fastq.gz', '_R2.fastq.gz'))
-#     output:
-#         temp(multiext(join(config['outdir'], 'alignments/{sample}/{seqid}_{fqid}'), '_R1.fastq.gz', '_R2.fastq.gz'))
-#     shellz:
-#         '''
-#         ln -s {input[0]} {output[0]}
-#         ln -s {input[1]} {output[1]}
-#         '''
-
-
 # rule merge_fastq:
 #     input:
 #         read1 = ancient(lambda wildcards: sample_to_read1[wildcards.sample]),
@@ -112,40 +50,57 @@ rule prepare_star_indices:
 #         '''
 
 
+def umiextract_outputs(wildcards, umi_dir, read):
+    # umiextract names its outputs after the input files, which are symlinked as {fqid}_R{1,2}.fastq.gz
+    return [join(umi_dir, f'{fqid}_R{read}_umiextract.fastq.gz') for fqid in sample_to_reads[wildcards.sample]]
+
+
 rule extract_umi:
+    # one umiextract call per sample, -c parallelizes over its read pairs
     input:
-        read1 = lambda wildcards: join(fqid_to_dir[wildcards.fqid], '{fqid}/fastq/{fqid}_R1.fastq.gz'),
-        read2 = lambda wildcards: join(fqid_to_dir[wildcards.fqid], '{fqid}/fastq/{fqid}_R2.fastq.gz')
+        read1 = lambda wildcards: [r1 for r1, r2 in sample_to_reads[wildcards.sample].values()],
+        read2 = lambda wildcards: [r2 for r1, r2 in sample_to_reads[wildcards.sample].values()]
     output:
-        read1_umi = temp(join(config['outdir'], 'star_alignments/{sample}/{fqid}_R1_umiextract.fastq.gz')),
-        read2_umi = temp(join(config['outdir'], 'star_alignments/{sample}/{fqid}_R2_umiextract.fastq.gz'))
-        #temp(multiext(join(config['outdir'], 'alignments/{sample}/{seqid}_{fqid}'), '_R1_umiextract.fastq.gz', '_R2_umiextract.fastq.gz'))
+        temp(directory(join(config['outdir'], 'star_alignments/{sample}/umiextract')))
     params:
-        outdir = join(config['outdir'], 'star_alignments/{sample}'),
+        linkdir = join(config['outdir'], 'star_alignments/{sample}/fastq_links'),
+        fqids = lambda wildcards: list(sample_to_reads[wildcards.sample]),
         umiextract_args = config['umiextract_args']
-    threads: min(4, workflow.cores)
+    threads: lambda wildcards: min(len(sample_to_reads[wildcards.sample]), workflow.cores)
     conda: '../envs/umite.yaml'
     shell:
         r'''
+        mkdir -p {output} {params.linkdir}
+        read1=({input.read1})
+        read2=({input.read2})
+        fqids=({params.fqids})
+        link1=()
+        link2=()
+        for i in "${{!fqids[@]}}"; do
+            link1+=("{params.linkdir}/${{fqids[$i]}}_R1.fastq.gz")
+            link2+=("{params.linkdir}/${{fqids[$i]}}_R2.fastq.gz")
+            ln -sfn "${{read1[$i]}}" "${{link1[$i]}}"
+            ln -sfn "${{read2[$i]}}" "${{link2[$i]}}"
+        done
         umiextract \
             {params.umiextract_args} \
             -c {threads} \
-            -1 {input.read1} \
-            -2 {input.read2} \
-            -d {params.outdir}
+            -1 "${{link1[@]}}" \
+            -2 "${{link2[@]}}" \
+            -d {output}
+        rm -r {params.linkdir}
         '''
 
 
 rule align_to_ref:
     input:
-        read1 = lambda wildcards: expand(rules.extract_umi.output.read1_umi, sample=wildcards.sample, fqid=sample_to_fqid[wildcards.sample]),
-        read2 = lambda wildcards: expand(rules.extract_umi.output.read2_umi, sample=wildcards.sample, fqid=sample_to_fqid[wildcards.sample]),
+        umi_dir = rules.extract_umi.output[0],
         indices = ancient(rules.prepare_star_indices.output)
     output:
         join(config['outdir'], 'star_alignments/{sample}/{sample}_Aligned.out.bam')
     params:
-        read1_comma = lambda wildcards, input: ','.join(input.read1),
-        read2_comma = lambda wildcards, input: ','.join(input.read2),
+        read1_comma = lambda wildcards, input: ','.join(umiextract_outputs(wildcards, input.umi_dir, 1)),
+        read2_comma = lambda wildcards, input: ','.join(umiextract_outputs(wildcards, input.umi_dir, 2)),
         outprefix = join(config['outdir'], 'star_alignments/{sample}/{sample}_'),
         star_args = config['star_align_args']
     log: join(config['outdir'], 'star_alignments/{sample}/STAR_alignment.log')
@@ -166,7 +121,7 @@ rule align_to_ref:
 
 rule unload_star_genome:
     input:
-        expand(rules.align_to_ref.output, sample=sample_to_fqid.keys())
+        expand(rules.align_to_ref.output, sample=sample_to_reads.keys())
     output:
         temp(touch(join(config['outdir'], 'star_genome_unloaded.flag')))
     conda: '../envs/star.yaml'
@@ -191,10 +146,11 @@ rule sort_bam_by_query_name:
 
 
 rule parse_dump_GTF:
+    # temp so that the GTF gets reparsed in every run
     input:
-        temp(rules.fix_gtf_exon_ids.output)
+        rules.fix_gtf_exon_ids.output
     output:
-        join(dirname(config['reference']['genes']), 'umicount_GTF_dump.pkl')
+        temp(join(config['outdir'], 'umicount/GTF_dump.pkl'))
     conda: '../envs/umite.yaml'
     shell:
         'umicount -g {input} --GTF_dump {output}'
@@ -203,7 +159,7 @@ rule parse_dump_GTF:
 rule count_umis:
     input:
         rules.unload_star_genome.output,
-        bams = expand(rules.sort_bam_by_query_name.output, sample=sample_to_fqid.keys()),
+        bams = expand(rules.sort_bam_by_query_name.output, sample=sample_to_reads.keys()),
         gtf_dump = ancient(rules.parse_dump_GTF.output)
     output:
         multiext(join(config['outdir'], 'umicount/umite'), '.D.tsv', '.RE.tsv', '.RI.tsv', '.UE.tsv', '.UI.tsv')

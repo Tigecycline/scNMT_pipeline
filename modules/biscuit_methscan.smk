@@ -1,11 +1,3 @@
-# rule all:
-#     input:
-#         #join(config['outdir'], f'biscuit/p1_A1/p1_A1_HCG.bed') # test pipeline for one sample
-#         #[join(config['outidr'], f'biscuit/{sample}/{sample}_HCG.bed') for sn in metadata.index]
-#         join(config['outdir'], 'methscan/VMR_matrices'),
-#         multiext(join(config['outdir'], f'qc_plots/{config['dataset']}'), '_CpG_count_vs_meth_frac.png')
-
-
 rule prepare_biscuit_index:
     input:
         ancient(config['reference']['genome'])
@@ -16,25 +8,29 @@ rule prepare_biscuit_index:
         alg = config['biscuit_index_alg']
     conda: '../envs/biscuit.yaml'
     shell:
-        'biscuit index {input} -p {params.prefix} {params.alg}'
+        'mkdir -p {output} && biscuit index {input} -p {params.prefix}'
 
 
 rule trim_adaptors:
     input:
-        ancient(lambda wildcards: multiext(join(fqid_to_dir[wildcards.fqid], '{fqid}/fastq/{fqid}'), '_R1.fastq.gz', '_R2.fastq.gz'))
+        read1 = ancient(lambda wildcards: sample_to_reads[wildcards.sample][wildcards.fqid][0]),
+        read2 = ancient(lambda wildcards: sample_to_reads[wildcards.sample][wildcards.fqid][1])
     output:
-        temp(multiext(join(config['outdir'], 'biscuit/{sample}/{fqid}'), '_R1_val_1.fq.gz', '_R2_val_2.fq.gz'))
+        # --basename names the outputs after the fqid instead of the input files
+        trimmed1 = temp(join(config['outdir'], 'biscuit/{sample}/{fqid}_val_1.fq.gz')),
+        trimmed2 = temp(join(config['outdir'], 'biscuit/{sample}/{fqid}_val_2.fq.gz'))
     params:
         outdir = join(config['outdir'], 'biscuit/{sample}')
     log: join(config['outdir'], 'biscuit/{sample}/{fqid}.trim_galore.log')
     conda: '../envs/biscuit.yaml'
     shell:
-        'trim_galore --paired {input} --output_dir {params.outdir} 2> {log}'
+        'trim_galore --paired --basename {wildcards.fqid} {input.read1} {input.read2} --output_dir {params.outdir} 2> {log}'
 
 
 rule align_to_ref:
     input:
-        trimmed_reads = lambda wildcards: expand(rules.trim_adaptors.output, sample=wildcards.sample, fqid=sample_to_fqid[wildcards.sample]),
+        read1 = lambda wildcards: expand(rules.trim_adaptors.output.trimmed1, sample=wildcards.sample, fqid=list(sample_to_reads[wildcards.sample])),
+        read2 = lambda wildcards: expand(rules.trim_adaptors.output.trimmed2, sample=wildcards.sample, fqid=list(sample_to_reads[wildcards.sample])),
         index = ancient(rules.prepare_biscuit_index.output)
     output:
         temp(join(config['outdir'], 'biscuit/{sample}/{sample}.biscuit_aligned.bam'))
@@ -45,7 +41,12 @@ rule align_to_ref:
     threads: min(4, workflow.cores) 
     conda: '../envs/biscuit.yaml'
     shell:
+<<<<<<< HEAD
         'biscuit align -@ {threads} {params.base} {params.biscuit_args} {input.trimmed_reads} 2> {log} | samtools view -b -o {output}'
+=======
+        # biscuit align takes a single read pair, so read pairs of a sample are concatenated on the fly
+        'biscuit align -@ {threads} {params.base} <(cat {input.read1}) <(cat {input.read2}) 2> {log} | samtools view -b -o {output}'
+>>>>>>> 5c4e7b3 (Support configurable sample metadata and FASTQ input formats.)
 
 
 rule deduplicate_and_sort_bam:
@@ -112,7 +113,7 @@ rule extract_methylation:
 
 rule prepare_methscan_data_and_rename_columns:
     input:
-        expand(join(config['outdir'], 'biscuit/{sample}/{sample}_HCG.bed'), sample=sample_to_fqid.keys())
+        expand(join(config['outdir'], 'biscuit/{sample}/{sample}_HCG.bed'), sample=sample_to_reads.keys())
     output:
         directory(join(config['outdir'], 'methscan/compact_data'))
     params:

@@ -52,31 +52,68 @@ The config file `snakeconfig.yaml` is where you configure the pipeline parameter
 dataset: [dataset_name]
 outdir: [path_to_output_directory]
 
-samples: [sample_name_regex_pattern]
-
 reference:
   genome: [path_to_genome_fasta]
   transcriptome: [path_to_transcriptome_fasta]
-  genes: [path_to_annotation_gtf_gff]
+  genes: [path_to_annotation_gtf]
 
-ilse_info:
+samples:
   metadata: [paths_to_metadata_files]
-  fastqdir: [paths_to_fastq_directories]
+  read1_pattern: [read1_path_patterns]
+  read2_pattern: [read2_path_patterns]
 
 pipeline: [pipeline_name]
 ```
 
 - `[dataset_name]`: name of the dataset, used to name the output files.
 - `[path_to_output_directory]`: the directory to store all outputs and log files of the pipeline.
-- `[path_to_genome_fasta]`, `[path_to_transcriptome_fasta]` (optional), `[path_to_annotation_gtf_gff]`: path to the reference genome, reference transcriptome and gene annotation files. `[path_to_transcriptome_fasta]` is required only when `[pipeline_name]` is "salmon" (see below). 
-- `[paths_to_metadata_files]`: metadata files (space_separated) downloaded from ILSe website, typically named `[ILSe ID]-result.xls`. The pipeline will identify samples by the "Sample Name" column in these metadata files, so if the same sample name appears in multiple metadata files, the pipeline will treat them as **one sample being sequenced multiple times**. Therefore, make sure that sample names are consistent across sequencing runs and remember to delete rows that do not belong to the dataset being mapped.
-- `[paths_to_fastq_directories]`: directories (space_separated) to search for the FASTQ files, usually on the NGS drive. The pipeline will search for all FASTQ IDs specified in the "Unique ID / Lane" columns of the metadata files in these directories.
+- `[path_to_genome_fasta]`, `[path_to_transcriptome_fasta]` (optional), `[path_to_annotation_gtf]`: path to the reference genome, reference transcriptome and gene annotation files. `[path_to_transcriptome_fasta]` is required only when `[pipeline_name]` is "salmon" (see below). The "star_umite" pipeline requires every exon in the GTF to have an `exon_id` attribute; missing ones are added automatically and the result is written next to the GTF as `[gtf_name].with_exon_id.gtf`.
 - `[pipeline_name]`: the pipeline used to map the sequences, possible options are "star_umite", "salmon" or "biscuit_methscan".
-- `[sample_name_regex_pattern]`: (optional) regular expression pattern(s) used to select samples from the metadata files. The patterns are matched against the "Sample Name" column. Only samples whose names match at least one provided pattern are included in the pipeline. If no pattern is provided, all samples from the metadata files are included.
+- `samples`: tells the pipeline which samples to map and where their FASTQ files are, see below.
 
-> You can add any number of ILSe IDs to the `ilse_info` section, each with a metadata field and a fastq field. The pipeline will identify samples by the "Sample Name" column in the metadata file, so if the same sample name appears in two different metadata files, the pipeline will treat them as one sample being sequenced twice. Therefore, make sure that sample names are consistent across sequencing runs.
+### Samples
 
-Finally, there is an experimental `tui.py` that provides a user interface to edit the file. This will require packages `textual` and `textual-dev` to run but will likely make it easier to create/edit config.
+Samples are read from one or more metadata tables (`.xls`, `.xlsx`, `.csv` or `.tsv`), given as space-separated paths in `metadata`. Each row links a sample name to one pair of FASTQ files (read 1 and read 2). If the same sample name appears in several rows or metadata files, the pipeline treats them as **one sample being sequenced multiple times** and maps all of its read pairs together. Therefore, make sure that sample names are consistent across sequencing runs and remove rows that do not belong to the dataset being mapped.
+
+There are two ways to find the FASTQ files, chosen by `format`:
+
+**`format: pattern`** (default): each row contains a FASTQ ID, which is filled into path patterns to find the files.
+
+- `sample_col`: column with sample names, default "Sample Name".
+- `fqid_col`: column with FASTQ IDs, default "Unique ID / Lane". Rows without a FASTQ ID are skipped.
+- `read1_pattern`, `read2_pattern`: path patterns of the read 1 and read 2 files, in which `{fqid}` and `{sample}` are replaced by the FASTQ ID and the sample name of each row. Several space-separated patterns can be given (e.g. one per sequencing run), in which case the first one pointing to an existing file is used.
+
+**`format: direct`**: each row contains the paths of the FASTQ files themselves.
+
+- `sample_col`: column with sample names, default "Sample Name".
+- `read1_col`, `read2_col`: columns with the paths of the read 1 and read 2 files.
+
+Optionally, `include` and `exclude` take one or more regular expressions (space-separated or as a YAML list) to select samples by name. A sample is kept only if its full name matches at least one `include` pattern (if given) and no `exclude` pattern.
+
+Defaults for `samples` are in `defaultconfig.yaml`. Unlike other sections, only the entries you set in `snakeconfig.yaml` override the defaults, so for ILSe metadata you do not need to set `format`, `sample_col` and `fqid_col`. For example, ILSe data with FASTQ files on the NGS drive:
+
+```yaml
+samples:
+  metadata: /path/to/ILSe1-result.xls /path/to/ILSe2-result.xls
+  read1_pattern: /path/to/ngs/run1/{fqid}/fastq/{fqid}_R1.fastq.gz /path/to/ngs/run2/{fqid}/fastq/{fqid}_R1.fastq.gz
+  read2_pattern: /path/to/ngs/run1/{fqid}/fastq/{fqid}_R2.fastq.gz /path/to/ngs/run2/{fqid}/fastq/{fqid}_R2.fastq.gz
+```
+
+or a sample sheet with FASTQ paths:
+
+```yaml
+samples:
+  format: direct
+  metadata: /path/to/samplesheet.tsv
+  sample_col: cell
+  read1_col: fastq_1
+  read2_col: fastq_2
+  exclude: neg_ctrl.* pos_ctrl.*
+```
+
+Sample names are used in file names and may only contain letters, digits and "_". FASTQ IDs may additionally contain "-" and ".". The pipeline checks all paths and names before running and reports any problems.
+
+Finally, there is an experimental `tui.py` that provides a user interface to edit the file. This will require packages `textual` and `textual-dev` to run but will likely make it easier to create/edit config. Note that it has not been updated to the `samples` section yet.
 
 # Running the pipeline
 

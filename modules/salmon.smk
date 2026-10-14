@@ -26,8 +26,8 @@ rule prepare_salmon_index:
 
 rule salmon_quantify:
     input:
-        read1 = ancient(lambda wildcards: [join(fqid_to_dir[fqid], f'{fqid}/fastq/{fqid}_R1.fastq.gz') for fqid in sample_to_fqid[wildcards.sample]]),
-        read2 = ancient(lambda wildcards: [join(fqid_to_dir[fqid], f'{fqid}/fastq/{fqid}_R2.fastq.gz') for fqid in sample_to_fqid[wildcards.sample]]),
+        read1 = ancient(lambda wildcards: [r1 for r1, r2 in sample_to_reads[wildcards.sample].values()]),
+        read2 = ancient(lambda wildcards: [r2 for r1, r2 in sample_to_reads[wildcards.sample].values()]),
         index = ancient(rules.prepare_salmon_index.output.index)
     output:
         directory(join(config['outdir'], 'salmon_quants/{sample}'))
@@ -42,7 +42,7 @@ rule salmon_quantify:
 
 rule summarize_quants:
     input:
-        quant_dirs = expand(rules.salmon_quantify.output, sample=sample_to_fqid.keys()),
+        quant_dirs = expand(rules.salmon_quantify.output, sample=sample_to_reads.keys()),
         gtf = ancient(config['reference']['genes'])
     output:
         join(config['outdir'], f'{config["dataset"]}.salmon.h5ad')

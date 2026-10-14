@@ -1,128 +1,78 @@
 # AGENTS.md
 
-Repository guide for agentic coding in this project.
+Guide for coding agents working on this repo. `README.md` is the user-facing documentation; this file covers how the code fits together and what is easy to get wrong.
 
-## Project Shape
-- Snakemake pipeline for scNMT processing.
-- Main workflow entrypoint: `Snakefile`.
-- Default pipeline config: `defaultconfig.yaml`.
-- User config edited by the TUI: `snakeconfig.yaml`.
-- TUI entrypoint: `tui.py`.
-- Reference docs: `README.md`.
+## What this is
 
-## Build / Lint / Test
-- Create the pipeline env: `conda env create -n snakemake -f envs/snakemake.yaml`.
-- Activate it before pipeline work: `conda activate snakemake`.
-- Run the pipeline: `snakemake --cores 24 --sdm conda --keep-incomplete`.
-- Dry run the workflow: `snakemake -n`.
-- Run a smaller workflow slice: `snakemake --cores 1 --until <rule>`.
-- Validate a config-driven run without executing jobs: `snakemake -n --configfile snakeconfig.yaml`.
-- For the TUI, use the dedicated env if available: `conda activate tui`.
-- Launch the TUI: `python tui.py`.
-- Syntax-check the TUI: `python -m py_compile tui.py`.
+Snakemake (>= 9) pipelines that map scNMT sequencing data and summarize it as an AnnData `.h5ad` file. One of three pipelines runs per invocation, selected by `config['pipeline']`:
 
-## Single Test / Narrow Check
-- There is no formal unit-test suite in this repo.
-- For a narrow workflow check, run one rule path with `snakemake --cores 1 --until <rule>`.
-- For config validation, prefer `snakemake -n` after editing `snakeconfig.yaml`.
-- For the TUI, run `python tui.py` and confirm it loads and writes a config.
+- `star_umite`: UMI extraction (umite) + STAR alignment + UMI counting → expression matrix.
+- `salmon`: Salmon quantification → expression matrix.
+- `biscuit_methscan`: trim_galore + BISCUIT alignment/methylation calling + MethSCAn VMRs → methylation matrix.
 
-## Config Expectations
-- `snakeconfig.yaml` is the editable config file.
-- It should follow the nested structure described in `README.md`.
-- Top-level keys used by the workflow are `dataset`, `outdir`, `reference`, `ilse_info`, and `pipeline`.
-- `reference` contains `genome`, `transcriptome` (optional for Salmon), and `genes`.
-- `ilse_info` stores `metadata` and `fastqdir` as space-separated strings in YAML.
-- All config paths must be absolute.
-- `metadata` and `fastqdir` paths must exist.
+## Layout
 
-## Code Style
-- Use 4-space indentation.
-- Prefer explicit imports over wildcard imports.
-- Group imports as stdlib, third-party, local.
-- Use `yaml.safe_load` / `yaml.safe_dump`; avoid unsafe YAML APIs.
-- Keep config parsing and validation close to the workflow rules in `Snakefile`.
-- Use f-strings for readable error messages.
-- Keep functions small and single-purpose.
-- Prefer clear names over clever abbreviations.
-- Use `PascalCase` for classes, `snake_case` for functions and variables, `UPPER_SNAKE_CASE` for constants.
-- Annotate public helper functions when practical.
+- `Snakefile`: entry point. Loads config, resolves samples, includes `modules/{pipeline}.smk`, defines wildcard constraints and `rule all`.
+- `resolve_reads.py`: all config validation and sample → FASTQ resolution (plain Python, no Snakemake dependency).
+- `modules/*.smk`: one file per pipeline. They run in the Snakefile's namespace, so they rely on its imports (`join`, `dirname`, `basename`, `pd`) and on `sample_to_reads`. Removing an import from the Snakefile can break a module.
+- `scripts/*.py`: argparse CLI scripts called from rule `shell:` blocks as `python3 scripts/...`.
+- `envs/*.yaml`: conda envs per tool (`--sdm conda`); `envs/snakemake.yaml` is the env Snakemake itself runs in.
+- `defaultconfig.yaml`: defaults and tool arguments. `snakeconfig.yaml`: the user's config (gitignored).
+- `tui.py`: experimental Textual config editor. **Outdated**: still writes the old `ilse_info` section. Leave it alone unless asked.
+- `test/`: local test data (gitignored): `test/metadata.xls` (ILSe format, lists `p4_*` samples) and `test/fastq/` (24 `p5_*` read pairs, `{fqid}_R{1,2}_001.fastq.gz`). The metadata and FASTQs do not match each other.
 
-## Imports
-- Standard library first, then third-party packages, then local modules.
-- Avoid re-importing the same module under multiple names.
-- Do not add unused imports.
-- Prefer `pathlib.Path` or `os.path` consistently within a file.
+## Config and sample resolution
 
-## Formatting
-- Keep lines reasonably short and readable.
-- Prefer straightforward control flow over deeply nested conditionals.
-- Use blank lines to separate logical sections.
-- Preserve YAML key order when writing configs.
-- Avoid unnecessary comments; add comments only where the logic is not obvious.
+1. `merge_default_config(config, defaultconfig.yaml)`: top-level keys from `snakeconfig.yaml` replace defaults wholesale, except sections in `NESTED_DEFAULT_SECTIONS` (`samples`), which are merged entry by entry. Defaults make ILSe metadata work without setting `format`/`sample_col`/`fqid_col`.
+2. `resolve_reads(config)` validates the config and returns `sample_to_reads: dict[sample, dict[fqid, (read1_path, read2_path)]]`, the single object the modules use.
 
-## Types / Data Handling
-- Treat config values as strings until validation proves otherwise.
-- Convert integers only after successful validation.
-- Represent multi-path YAML fields as whitespace-separated strings unless the workflow expects a list.
-- When loading config, handle missing sections defensively.
-- Preserve unknown top-level keys when editing a config unless you are intentionally removing them.
+`samples` section:
 
-## Naming Conventions
-- Match existing pipeline terminology from the README and Snakefile.
-- Use `dataset`, `outdir`, `reference`, `ilse_info`, and `pipeline` consistently.
-- Use descriptive names such as `load_config`, `validate_config`, and `build_config`.
-- Name UI widgets after the config field they represent.
+- `metadata`: one or more `.xls`/`.xlsx`/`.csv`/`.tsv` files (space-separated string or list).
+- `format: pattern` (default): `sample_col`, `fqid_col`, `read1_pattern`, `read2_pattern`. Patterns contain `{fqid}`/`{sample}`; several patterns are allowed, the first existing file wins. Rows with an empty fqid are skipped.
+- `format: direct`: `sample_col`, `read1_col`, `read2_col` hold absolute FASTQ paths. fqids are synthesized as `fq1`, `fq2`, ... per sample.
+- `include`/`exclude`: regexes, full-match on sample names, applied before name validation.
+- The same sample in several rows/files = one sample with several read pairs.
+- Names end up in file paths and wildcards: samples must match `SAMPLE_REGEX` (`\w+`), fqids `FQID_REGEX` (`[\w.-]+`). The Snakefile's `wildcard_constraints` import these regexes, so change them in `resolve_reads.py` only.
 
-## Error Handling
-- Raise `ValueError` or a custom exception for invalid user input.
-- Surface validation errors to the user in the TUI instead of silently fixing them.
-- Fail fast on missing mandatory config sections.
-- Check absolute paths and existence where the Snakefile does so.
-- Do not swallow file-write errors; report them clearly.
+All config paths must be absolute. Raise `ValueError` with a clear message for invalid user input; collect all offending values into one error when practical.
 
-## Workflow Rules
-- Keep `Snakefile` semantics in mind when editing the TUI or config logic.
-- Validate `pipeline` against `star_umite` and `salmon`.
-- Require `reference.transcriptome` only for Salmon.
-- Keep `snakeconfig.yaml` overwriting intentional and explicit.
-- Cancel actions must never write to disk.
+## Tool quirks the modules work around
 
-## TUI Rules
-- Prefer a small schema-driven form over ad hoc widget creation.
-- Load `snakeconfig.yaml` at startup if it exists.
-- Prepopulate form fields from the loaded config.
-- Confirm must validate, write the file, and exit.
-- Cancel must exit without writing.
-- Use absolute-path validation for all path inputs.
-- Keep the form responsive and easy to extend.
+- `umiextract` names outputs after the input file basename (`{basename}_umiextract.fastq.gz`) and has no output-name option. `extract_umi` therefore symlinks inputs to `{fqid}_R{1,2}.fastq.gz` in a temporary dir, runs once per sample (`-c` parallelizes over read pairs), and outputs a per-sample `directory()`. `align_to_ref` rebuilds the file list from `sample_to_reads` via `umiextract_outputs()`.
+- `trim_galore` also names outputs after inputs; `--basename {fqid}` fixes that.
+- `biscuit align` accepts exactly one read pair, so multiple pairs per sample are concatenated with `<(cat ...)`.
+- `biscuit index -p` does not create its directory; Snakemake does not create `directory()` outputs either. Use `mkdir -p {output}`.
+- umicount needs `exon_id` on every GTF exon; `scripts/add_gtf_exon_ids.py` adds missing ones (accepts gzipped GTF, writes `{gtf_name}.with_exon_id.gtf` next to the source GTF). The umicount GTF pickle is `temp()` in `outdir` so it is reparsed every run.
+- Reference indices (STAR, Salmon, BISCUIT) are written next to the genome FASTA and used via `ancient()`, so they are not rebuilt when timestamps change.
 
-## Repository Notes
-- The repo currently has no `.cursor/rules/` files.
-- The repo currently has no `.cursorrules` file.
-- The repo currently has no `.github/copilot-instructions.md` file.
-- If those files are added later, follow them in addition to this guide.
+## Commands
 
-## Validation Checklist
-- Verify `snakeconfig.yaml` remains valid YAML after any edit.
-- Verify `dataset` is non-empty before writing the file.
-- Verify `outdir` and all reference paths are absolute.
-- Verify `ilse_info.metadata` and `ilse_info.fastqdir` contain space-separated absolute paths.
-- Verify `pipeline` is one of the supported values before launching Snakemake.
-- Prefer `snakemake -n --configfile snakeconfig.yaml` after config edits.
-- Prefer `python -m py_compile tui.py` after TUI edits.
+```bash
+conda activate snakemake                                  # env from envs/snakemake.yaml
+snakemake -n --cores 4                                    # dry run (--cores required, some rules use workflow.cores)
+snakemake --cores 24 --sdm conda --keep-incomplete        # full run
+snakemake <target_file> --cores 4 --sdm conda --configfile other.yaml   # build one target
+```
 
-## Config Writing Rules
-- Load an existing `snakeconfig.yaml` and preserve unknown top-level keys when reasonable.
-- Write nested `reference` and `ilse_info` sections explicitly, not as flattened placeholders.
-- Keep multi-path values serialized as whitespace-separated strings in YAML.
-- Remove optional keys only when the UI intentionally clears them.
-- Keep confirm actions atomic: validate first, then write, then exit.
-- Keep cancel actions side-effect free.
+- `--configfile` takes multiple values: put targets **before** it, or they are parsed as config files.
+- `--configfile` extends `snakeconfig.yaml` (deep merge), it does not replace it.
+- `conda run -n <env>` does not forward stdin, so heredocs piped into it are silently ignored. Write scripts to a file first.
+- The system `python` may not exist; use `conda run -n snakemake python ...`.
 
-## Agent Behavior
-- Make focused changes.
-- Do not touch unrelated files.
-- Preserve existing user changes.
-- Prefer minimal, reviewable diffs.
-- When in doubt, align with `README.md`, `Snakefile`, and `defaultconfig.yaml`.
+## Testing
+
+There is no test suite. To check changes:
+
+- `resolve_reads.py`: call `merge_default_config`/`resolve_reads` from a scratch script with synthetic CSV/TSV metadata pointing at `test/fastq/` (both formats, include/exclude, invalid names and paths).
+- Modules: dry run each pipeline in both formats with a scratch config (dummy reference files are enough for `-n`) and inspect the shell commands with `-p`. For rules with naming or concatenation logic, run the rule for real with `--notemp` on `test/fastq/` and check the outputs.
+- Never write test outputs into the repo; use a scratch `outdir`.
+- `/mnt/o/...` (Windows share holding the real references) is very slow; reading a 1 GB GTF takes over 15 minutes. Avoid it in quick checks.
+
+## Style
+
+- 4-space indentation, f-strings, `yaml.safe_load`/`yaml.safe_dump`, imports grouped stdlib / third-party / local.
+- Small single-purpose functions; type hints on helpers in `resolve_reads.py`.
+- Rules: `input`/`output`/`params`/`log`/`threads`/`conda`/`shell` order, paths built with `join(config['outdir'], ...)`, intermediates not needed after the run marked `temp()`.
+- Comment only what is not obvious (typically tool quirks).
+- Make focused changes and keep unrelated commented-out code unless asked to remove it.

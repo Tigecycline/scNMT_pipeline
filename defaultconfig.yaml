@@ -1,10 +1,13 @@
 # You can copy-paste these sections to snakeconfig.yaml and modify them there
-# Any section that is in snakeconfig.yaml will overwrite the one here
-# If you want to change a section you must copy it entirely in the snakeconfig.yaml 
-# file, even arguments you are not changing
 
 # Choose between star_umite or salmon for transcriptomic data and biscuit_methscan for genomic
 pipeline: star_umite
+
+# defaults to the ILSe metadata layout
+samples:
+  format: pattern
+  sample_col: Sample Name
+  fqid_col: Unique ID / Lane
 
 # Set arguments for umiextract 
 # umilen: length of umi in your library preparation
