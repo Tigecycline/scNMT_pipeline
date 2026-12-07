@@ -4,7 +4,7 @@ rule prepare_biscuit_index:
     output:
         directory(join(dirname(config['reference']['genome']), 'biscuit_index'))
     params:
-        prefix = join(dirname(config['reference']['genome']), 'biscuit_index', basename(config['reference']['genome']).removesuffix('.gz').removesuffix('.bgz'))
+        prefix = join(dirname(config['reference']['genome']), 'biscuit_index', basename(config['reference']['genome']).removesuffix('.gz').removesuffix('.bgz')),
         alg = config['biscuit_index_alg']
     conda: '../envs/biscuit.yaml'
     shell:
@@ -41,12 +41,8 @@ rule align_to_ref:
     threads: min(4, workflow.cores) 
     conda: '../envs/biscuit.yaml'
     shell:
-<<<<<<< HEAD
-        'biscuit align -@ {threads} {params.base} {params.biscuit_args} {input.trimmed_reads} 2> {log} | samtools view -b -o {output}'
-=======
         # biscuit align takes a single read pair, so read pairs of a sample are concatenated on the fly
         'biscuit align -@ {threads} {params.base} <(cat {input.read1}) <(cat {input.read2}) 2> {log} | samtools view -b -o {output}'
->>>>>>> 5c4e7b3 (Support configurable sample metadata and FASTQ input formats.)
 
 
 rule deduplicate_and_sort_bam:
