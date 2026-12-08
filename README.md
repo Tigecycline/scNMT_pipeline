@@ -115,7 +115,7 @@ samples:
 
 Sample names are used in file names and may only contain letters, digits and "_". FASTQ IDs may additionally contain "-" and ".". The pipeline checks all paths and names before running and reports any problems.
 
-Finally, there is an experimental `tui.py` that provides a user interface to edit the file. This will require packages `textual` and `textual-dev` to run but will likely make it easier to create/edit config. Note that it has not been updated to the `samples` section yet.
+Finally, the experimental `tui.py` provides a form to edit `snakeconfig.yaml` (requires the `textual` package). Fields left blank fall back to `defaultconfig.yaml`.
 
 # Running the pipeline
 
@@ -133,6 +133,8 @@ snakemake --cores 24 --sdm conda --keep-incomplete
 ```
 
 Change the number of cores to match your system's capabilities. For a dry run, add the `-n` flag to the end of the command.
+
+The result is written to `[path_to_output_directory]/[dataset_name].[pipeline_name].h5ad`, together with `last_success_config.yaml`, a copy of the config used by the last successful run.
 
 
 # Known issues

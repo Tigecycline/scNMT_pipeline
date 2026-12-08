@@ -12,13 +12,13 @@ Snakemake (>= 9) pipelines that map scNMT sequencing data and summarize it as an
 
 ## Layout
 
-- `Snakefile`: entry point. Loads config, resolves samples, includes `modules/{pipeline}.smk`, defines wildcard constraints and `rule all`.
+- `Snakefile`: entry point. Loads config, resolves samples, includes `modules/{pipeline}.smk`, defines wildcard constraints and `rule all` (target `{outdir}/{dataset}.{pipeline}.h5ad`; also writes `last_success_config.yaml` to `outdir`).
 - `resolve_reads.py`: all config validation and sample → FASTQ resolution (plain Python, no Snakemake dependency).
 - `modules/*.smk`: one file per pipeline. They run in the Snakefile's namespace, so they rely on its imports (`join`, `dirname`, `basename`, `pd`) and on `sample_to_reads`. Removing an import from the Snakefile can break a module.
 - `scripts/*.py`: argparse CLI scripts called from rule `shell:` blocks as `python3 scripts/...`.
 - `envs/*.yaml`: conda envs per tool (`--sdm conda`); `envs/snakemake.yaml` is the env Snakemake itself runs in.
 - `defaultconfig.yaml`: defaults and tool arguments. `snakeconfig.yaml`: the user's config (gitignored).
-- `tui.py`: experimental Textual config editor. **Outdated**: still writes the old `ilse_info` section. Leave it alone unless asked.
+- `tui.py`: experimental Textual editor for `snakeconfig.yaml` (`textual` is not in `envs/snakemake.yaml`). Its `FIELD_SPECS` mirror the config entries; blank fields are removed so defaults apply. Update it when config entries change.
 - `test/`: local test data (gitignored): `test/metadata.xls` (ILSe format, lists `p4_*` samples) and `test/fastq/` (24 `p5_*` read pairs, `{fqid}_R{1,2}_001.fastq.gz`). The metadata and FASTQs do not match each other.
 
 ## Config and sample resolution
@@ -33,6 +33,7 @@ Snakemake (>= 9) pipelines that map scNMT sequencing data and summarize it as an
 - `format: direct`: `sample_col`, `read1_col`, `read2_col` hold absolute FASTQ paths. fqids are synthesized as `fq1`, `fq2`, ... per sample.
 - `include`/`exclude`: regexes, full-match on sample names. Applied in `read_metadata` right after loading each file, so unselected samples are never looked up or validated (their FASTQs need not exist).
 - The same sample in several rows/files = one sample with several read pairs.
+- `skip_empty_reads` (default `true`): after resolution, `drop_empty_reads` drops read pairs with an empty FASTQ (empty control wells make Trim Galore fail) and samples left without pairs, printing a warning. Only files up to `EMPTY_FASTQ_MAX_BYTES` are opened, to stay cheap on network drives.
 - Names end up in file paths and wildcards: samples must match `SAMPLE_REGEX` (`\w+`), fqids `FQID_REGEX` (`[\w.-]+`). The Snakefile's `wildcard_constraints` import these regexes, so change them in `resolve_reads.py` only.
 
 All config paths must be absolute. Raise `ValueError` with a clear message for invalid user input; collect all offending values into one error when practical.
@@ -45,6 +46,7 @@ All config paths must be absolute. Raise `ValueError` with a clear message for i
 - `biscuit index -p` does not create its directory; Snakemake does not create `directory()` outputs either. Use `mkdir -p {output}`.
 - umicount needs `exon_id` on every GTF exon; `scripts/add_gtf_exon_ids.py` adds missing ones (accepts gzipped GTF, writes `{gtf_name}.with_exon_id.gtf` next to the source GTF). The umicount GTF pickle is `temp()` in `outdir` so it is reparsed every run.
 - Reference indices (STAR, Salmon, BISCUIT) are written next to the genome FASTA and used via `ancient()`, so they are not rebuilt when timestamps change.
+- `methscan prepare` names cells after the BED files (`{sample}_HCG`) and writes NaN `global_meth_frac` for cells without covered CpGs, which crashes `methscan filter`. `prepare_methscan_data_and_rename_columns` strips the suffix and fills NaN with 0.
 
 ## Commands
 

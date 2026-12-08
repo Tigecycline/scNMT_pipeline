@@ -121,6 +121,8 @@ rule prepare_methscan_data_and_rename_columns:
         # rename the columns of methscan data to the original sample names
         cell_stats = pd.read_csv(join(str(output), 'cell_stats.csv'))
         cell_stats['cell_name'] = cell_stats['cell_name'].str.removesuffix('_HCG')
+        # methscan writes NaN global_meth_frac for cells without covered CpGs, which crashes methscan filter
+        cell_stats['global_meth_frac'] = cell_stats['global_meth_frac'].fillna(0)
         cell_stats['cell_name'].to_csv(join(str(output), 'column_header.txt'), header=False, index=False)
         cell_stats.to_csv(join(str(output), 'cell_stats.csv'), index=False)
 
