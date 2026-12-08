@@ -11,7 +11,7 @@ This repo contains a collection of pipelines to process scNMT sequencing data, i
 # Preparation
 ## Environment setup
 
-The pipeline assumes avaiability of the following commands.
+The pipeline assumes availability of the following commands.
 
 - `conda`
 - `snakemake`
@@ -26,7 +26,7 @@ conda env create -n snakemake -f envs/snakemake.yaml
 
 ## Reference genome transcriptome and annotation
 
-For most popular species, these files can be downloaded from [EMSELBL](https://www.ensembl.org/index.html).
+For most popular species, these files can be downloaded from [Ensembl](https://www.ensembl.org/index.html).
 
 For mouse GRCm39 release 115, use the following commands:
 
@@ -89,6 +89,8 @@ There are two ways to find the FASTQ files, chosen by `format`:
 - `read1_col`, `read2_col`: columns with the paths of the read 1 and read 2 files.
 
 Optionally, `include` and `exclude` take one or more regular expressions (space-separated or as a YAML list) to select samples by name. A sample is kept only if its full name matches at least one `include` pattern (if given) and no `exclude` pattern. Samples that are not kept are ignored entirely, so their FASTQ files do not need to exist.
+
+Read pairs whose FASTQ files are empty (e.g. empty control wells) are skipped with a warning, and samples that are left without any read pairs are left out of the run entirely. This check is on by default; set `skip_empty_reads: false` to disable it. Alternatively, list known empty wells in `exclude` to skip them without checking any files.
 
 Defaults for `samples` are in `defaultconfig.yaml`. Unlike other sections, only the entries you set in `snakeconfig.yaml` override the defaults, so for ILSe metadata you do not need to set `format`, `sample_col` and `fqid_col`. For example, ILSe data with FASTQ files on the NGS drive:
 

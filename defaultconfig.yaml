@@ -8,6 +8,8 @@ samples:
   format: pattern
   sample_col: Sample Name
   fqid_col: Unique ID / Lane
+  # skip read pairs whose FASTQ files are empty, e.g. empty control wells
+  skip_empty_reads: true
 
 # Set arguments for umiextract 
 # umilen: length of umi in your library preparation

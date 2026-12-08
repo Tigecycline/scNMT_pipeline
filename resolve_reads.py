@@ -1,3 +1,4 @@
+import gzip
 import os
 import re
 from collections.abc import Callable
@@ -19,6 +20,10 @@ FQID_REGEX = re.compile(r'[\w.-]+')
 
 # sections whose entries are merged individually with the defaults instead of replaced as a whole
 NESTED_DEFAULT_SECTIONS = ('samples',)
+
+# files above this size are assumed to contain reads without being inspected;
+# an empty gzipped FASTQ is about 23 bytes
+EMPTY_FASTQ_MAX_BYTES = 100
 
 
 
@@ -218,22 +223,68 @@ def check_names(sample_to_reads: dict) -> None:
         raise ValueError('\n'.join(errors))
 
 
-def resolve_reads(config: dict) -> dict[str, dict[str, tuple[str, str]]]:
-    """Map each sample to {fqid: (read1_path, read2_path)}.
+def is_empty_fastq(path: str) -> bool:
+    '''
+    Check whether a FASTQ file contains no reads. Only files up to
+    EMPTY_FASTQ_MAX_BYTES in size are inspected, to keep the check cheap on
+    network drives; larger files are assumed to contain reads. Unreadable
+    files are reported as non-empty so that downstream tools report the
+    actual problem.
+    '''
+    size = os.path.getsize(path)
+    if size == 0:
+        return True
+    if size > EMPTY_FASTQ_MAX_BYTES:
+        return False
+    opener = gzip.open if path.endswith('.gz') else open
+    try:
+        with opener(path, 'rb') as f:
+            return f.read(1) == b''
+    except (OSError, EOFError):
+        return False
 
+
+def drop_empty_reads(sample_to_reads: dict) -> dict[str, dict[str, tuple[str, str]]]:
+    '''
+    Drop read pairs whose FASTQ files are empty (e.g. empty control wells)
+    and samples that are left without any read pairs.
+    '''
+    non_empty = {}
+    for sample, reads in sample_to_reads.items():
+        kept = {}
+        for fqid, (read1, read2) in reads.items():
+            if is_empty_fastq(read1) or is_empty_fastq(read2):
+                print(f'WARNING: Skipping empty read pair {fqid} of sample {sample}.')
+                continue
+            kept[fqid] = (read1, read2)
+        if kept:
+            non_empty[sample] = kept
+        else:
+            print(f'WARNING: Sample {sample} has no non-empty read pairs and is skipped.')
+    return non_empty
+
+
+def resolve_reads(config: dict) -> dict[str, dict[str, tuple[str, str]]]:
+    '''
+    Map each sample to {fqid: (read1_path, read2_path)}.
     Expects config to be already merged with defaultconfig.yaml via merge_default_config.
-    """
+    '''
+    # reject invalid configs
     assert_config_integrity(config)
     samples_config = config['samples']
 
     metadata_paths = as_list(samples_config['metadata'], 'samples/metadata')
     check_absolute_paths(metadata_paths, 'samples/metadata')
 
+    # include/exclude regexes decide which metadata rows are looked at further
     is_selected = build_sample_filter(
         as_list(samples_config.get('include') or [], 'samples/include'),
         as_list(samples_config.get('exclude') or [], 'samples/exclude'),
     )
 
+    # build dictionary from sample name to read1 and read2 paths
+    # pattern: derives the paths from the FASTQ ID in each metadata row
+    # direct: takes the paths from dedicated columns
     if samples_config['format'] == 'pattern':
         read1_patterns = as_list(samples_config['read1_pattern'], 'samples/read1_pattern')
         read2_patterns = as_list(samples_config['read2_pattern'], 'samples/read2_pattern')
@@ -258,9 +309,18 @@ def resolve_reads(config: dict) -> dict[str, dict[str, tuple[str, str]]]:
     else:
         raise ValueError(f'Unknown input format "{samples_config["format"]}".')
 
+    # drop empty FASTQ files (e.g. empty control wells), which would make Trim Galore fail
+    skip_empty_reads = samples_config.get('skip_empty_reads', True)
+    if not isinstance(skip_empty_reads, bool):
+        raise ValueError('Config entry "samples/skip_empty_reads" must be true or false.')
+    if skip_empty_reads:
+        sample_to_reads = drop_empty_reads(sample_to_reads)
+
     if not sample_to_reads:
         raise ValueError('No samples left after resolving reads.')
 
+    # make sure sample names and FASTQ IDs match the specified patterns,
+    # otherwise snakemake gives a confusing "no rule to make file" error
     check_names(sample_to_reads)
 
     return sample_to_reads
